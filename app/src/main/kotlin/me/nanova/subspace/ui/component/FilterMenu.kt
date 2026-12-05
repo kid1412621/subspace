@@ -92,7 +92,7 @@ fun FilterMenu(
     val tmp = remember(filter) {
         QBFilters(filter = filter.filter, tag = filter.tag, category = filter.category)
     }
-    val checkedList = remember {
+    val checkedList = remember(filter) {
         mutableStateListOf(
             *FilterType.entries
                 .filter { it.showCondition(filter) }
@@ -156,9 +156,9 @@ fun FilterMenu(
 
             checkedList.asReversed().forEach { type ->
                 when (type) {
-                    FilterType.Status -> StatusFilterMenu(filter.filter) { tmp.filter = it }
+                    FilterType.Status -> StatusFilterMenu(tmp.filter) { tmp.filter = it }
                     FilterType.Category -> CategoryFilterMenu(
-                        initial = filter.category,
+                        initial = tmp.category,
                         categories = categories,
                         onRefresh = onRefreshCategories,
                     ) {
@@ -166,7 +166,7 @@ fun FilterMenu(
                     }
 
                     FilterType.Tag -> TagFilterMenu(
-                        initial = filter.tag,
+                        initial = tmp.tag,
                         tags = tags,
                         onRefresh = onRefreshTags,
                     ) { tmp.tag = it }
@@ -177,7 +177,7 @@ fun FilterMenu(
                 onClick = {
                     onFilter(
                         filter.copy(
-                            filter = tmp.filter,
+                            filter = if (FilterType.Status in checkedList) tmp.filter else FilterState.all.name,
                             tag = if (checkedList.contains(FilterType.Tag)) tmp.tag else null,
                             category = if (checkedList.contains(FilterType.Category)) tmp.category else null
                         )

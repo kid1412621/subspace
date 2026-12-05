@@ -1,7 +1,6 @@
 package me.nanova.subspace.ui.component
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,11 +9,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
@@ -50,9 +50,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import me.nanova.subspace.R
 import me.nanova.subspace.domain.model.QBState
 import me.nanova.subspace.domain.model.Torrent
 import me.nanova.subspace.ui.mapper.toColor
@@ -89,26 +92,38 @@ fun TorrentItem(
     val isActiveTransfer = torrent.dlspeed > 0 || torrent.upspeed > 0
     val status = remember(torrent.clientType, torrent.state, torrent.progress) { torrent.status }
     var showMenu by remember { mutableStateOf(false) }
+    val defaultPadding = ListItemDefaults.ContentPadding
 
     SegmentedListItem(
+        onClick = { onClick(torrent) },
         shapes = ListItemDefaults.segmentedShapes(index = index, count = count),
         colors = ListItemDefaults.segmentedColors(),
-        modifier = modifier.clickable { onClick(torrent) },
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
+        contentPadding = PaddingValues(
+            start = defaultPadding.calculateStartPadding(LocalLayoutDirection.current),
+            top = defaultPadding.calculateTopPadding(),
+            end = 0.dp,
+            bottom = defaultPadding.calculateBottomPadding(),
+        ),
         trailingContent = {
             Box {
                 IconButton(
                     onClick = { showMenu = true },
-                    shapes = IconButtonDefaults.shapes()
+                    shapes = IconButtonDefaults.shapes(),
+                    modifier = Modifier.size(48.dp),
                 ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = stringResource(R.string.torrent_more_options),
+                    )
                 }
                 DropdownMenu(
                     expanded = showMenu,
                     onDismissRequest = { showMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Details") },
+                        text = { Text(stringResource(R.string.torrent_details)) },
                         leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
                         onClick = {
                             showMenu = false
@@ -116,7 +131,7 @@ fun TorrentItem(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Recheck Hash") },
+                        text = { Text(stringResource(R.string.torrent_recheck_hash)) },
                         leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
                         onClick = {
                             showMenu = false
@@ -126,7 +141,7 @@ fun TorrentItem(
                     DropdownMenuItem(
                         text = {
                             Text(
-                                "Delete",
+                                stringResource(R.string.torrent_delete),
                                 color = MaterialTheme.colorScheme.error
                             )
                         },
@@ -147,7 +162,7 @@ fun TorrentItem(
         },
         leadingContent = {
             Column(
-                modifier = Modifier.widthIn(min = 56.dp, max = 76.dp),
+                modifier = Modifier.width(76.dp),
                 verticalArrangement = Arrangement.spacedBy(MdSpacing.xxs),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {

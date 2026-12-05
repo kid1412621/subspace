@@ -15,7 +15,7 @@ import me.nanova.subspace.data.db.entity.TorrentEntity
         AccountEntity::class,
         TorrentEntity::class,
         RemoteKeys::class
-    ], version = 4
+    ], version = 5
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun torrentDao(): TorrentDao
@@ -103,6 +103,13 @@ abstract class AppDatabase : RoomDatabase() {
                 } catch (e: Exception) {
                     Log.e("AppDatabase", "DB migration error: $e")
                 }
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE remote_keys ADD COLUMN list_key TEXT NOT NULL DEFAULT '';")
+                connection.execSQL("ALTER TABLE remote_keys ADD COLUMN list_position INTEGER;")
             }
         }
     }

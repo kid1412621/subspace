@@ -70,7 +70,7 @@ fun ValidTextField(
     }
 
     // Validate on initial render and when value changes
-    LaunchedEffect(value) {
+    LaunchedEffect(value, required) {
         val isValid = validate(value)
         onValidation(isValid)
     }

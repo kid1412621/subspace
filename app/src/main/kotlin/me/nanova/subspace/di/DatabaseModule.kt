@@ -14,6 +14,7 @@ import me.nanova.subspace.data.db.AppDatabase.Companion.DATABASE_NAME
 import me.nanova.subspace.data.db.AppDatabase.Companion.MIGRATION_1_2
 import me.nanova.subspace.data.db.AppDatabase.Companion.MIGRATION_2_3
 import me.nanova.subspace.data.db.AppDatabase.Companion.MIGRATION_3_4
+import me.nanova.subspace.data.db.AppDatabase.Companion.MIGRATION_4_5
 import me.nanova.subspace.data.db.RemoteKeyDao
 import me.nanova.subspace.data.db.TorrentDao
 import javax.inject.Singleton
@@ -31,6 +32,7 @@ object DatabaseModule {
             .addMigrations(MIGRATION_1_2)
             .addMigrations(MIGRATION_2_3)
             .addMigrations(MIGRATION_3_4)
+            .addMigrations(MIGRATION_4_5)
             .build()
     }
 

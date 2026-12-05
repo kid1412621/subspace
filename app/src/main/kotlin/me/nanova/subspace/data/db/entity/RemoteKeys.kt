@@ -16,5 +16,9 @@ data class RemoteKeys(
     @ColumnInfo(name = "next_offset")
     val nextOffset: Int?,
     @ColumnInfo(name = "last_updated")
-    val lastUpdated: Long = System.currentTimeMillis()
+    val lastUpdated: Long = System.currentTimeMillis(),
+    @ColumnInfo(name = "list_key", defaultValue = "''")
+    val listKey: String,
+    @ColumnInfo(name = "list_position")
+    val listPosition: Int?,
 )

@@ -15,6 +15,7 @@ import retrofit2.http.Field
 import retrofit2.http.FormUrlEncoded
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
 import retrofit2.http.Query
 import retrofit2.http.QueryMap
 
@@ -39,14 +40,9 @@ interface QBApiService {
     fun flow(@QueryMap params: Map<String, String?>): Flow<List<TorrentDto>>
 
     @FormUrlEncoded
-    @POST("api/v2/torrents/start")
-    suspend fun start(
-        @Field("hashes") torrentHashes: String
-    ): ResponseBody
-
-    @FormUrlEncoded
-    @POST("api/v2/torrents/stop")
-    suspend fun stop(
+    @POST("api/v2/torrents/{action}")
+    suspend fun setRunningState(
+        @Path("action") action: String,
         @Field("hashes") torrentHashes: String
     ): ResponseBody
 

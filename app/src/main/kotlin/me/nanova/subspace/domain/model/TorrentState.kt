@@ -29,20 +29,8 @@ enum class TorrentStatus(val label: String) {
             }
 
         fun fromQBittorrent(state: String?, progress: Float = 0f): TorrentStatus {
-            return when (val normalized = state.orEmpty().trim().lowercase()) {
-                "downloading", "metadl", "forcedmetadl", "forceddl" -> DOWNLOADING
-                "uploading", "forcedup" -> SEEDING
-                "stoppedup", "pausedup" -> COMPLETED
-                "stoppeddl" -> STOPPED
-                "pauseddl", "paused" -> PAUSED
-                "stalleddl", "stalledup", "stalled", "stalled_downloading", "stalled_uploading" -> STALLED
-                "queued", "queueddl", "queuedup" -> QUEUED
-                "checking", "checkingdl", "checkingup", "checkingresumedata" -> CHECKING
-                "allocating" -> ALLOCATING
-                "moving" -> MOVING
-                "error", "missingfiles", "errored" -> ERROR
-                else -> inferStatus(normalized, progress)
-            }
+            val normalized = state.orEmpty().trim().lowercase()
+            return QBState.fromNormalized(normalized)?.status ?: inferStatus(normalized, progress)
         }
 
         fun fromTransmission(state: String?, progress: Float = 0f): TorrentStatus {
@@ -74,84 +62,36 @@ enum class TorrentStatus(val label: String) {
     }
 }
 
-/**
- * [official wiki](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)#:~:text=Possible%20values%20of%20state)
- *
- * **NOTE**: the value slightly differs from @see [QBFilterState], e.g. error vs errored
- */
-enum class QBState {
-    forcedMetaDL,
-
-    // Some error occurred, applies to paused torrents
-    error,
-
-    // Torrent data files is missing
-    missingFiles,
-
-    // Torrent is being seeded and data is being transferred
-    uploading,
-
-    // Torrent is paused and has finished downloading
-    stoppedUP,
-
-    // older version of `stoppedUP`
-    pausedUP,
-
-    // Queuing is enabled and torrent is queued for upload
-    queuedUP,
-
-    // Torrent is being seeded, but no connection were made
-    stalledUP,
-
-    // Torrent has finished downloading and is being checked
-    checkingUP,
-
-    // Torrent is forced to uploading and ignore queue limit
-    forcedUP,
-
-    // Torrent is allocating disk space for download
-    allocating,
-
-    // Torrent is being downloaded and data is being transferred
-    downloading,
-
-    // Torrent has just started downloading and is fetching metadata
-    metaDL,
-
-    // Torrent is paused and has NOT finished downloading
-    // not listed in latest wiki doc, but actually exist,
-    // see: https://github.com/qbittorrent/qBittorrent/blob/c494314a29b339a1bd7436623167583560b68e81/src/webui/www/private/scripts/client.js#L743
-    stoppedDL,
-
-    // older version of `stoppedDL`
-    pausedDL,
-
-    // Queuing is enabled and torrent is queued for download
-    queuedDL,
-
-    // Torrent is being downloaded, but no connection were made
-    stalledDL,
-
-    // Same as checkingUP, but torrent has NOT finished downloading
-    checkingDL,
-
-    // Torrent is forced to downloading to ignore queue limit
-    forcedDL,
-
-    // Checking resume data on qBt startup
-    checkingResumeData,
-
-    // Torrent is moving to another location
-    moving,
-
-    // Unknown status
-    unknown;
+/** State values returned by qBittorrent, including the legacy paused states. */
+enum class QBState(val status: TorrentStatus) {
+    downloading(TorrentStatus.DOWNLOADING),
+    metaDL(TorrentStatus.DOWNLOADING),
+    forcedMetaDL(TorrentStatus.DOWNLOADING),
+    forcedDL(TorrentStatus.DOWNLOADING),
+    uploading(TorrentStatus.SEEDING),
+    forcedUP(TorrentStatus.SEEDING),
+    pausedUP(TorrentStatus.COMPLETED),
+    stoppedUP(TorrentStatus.COMPLETED),
+    pausedDL(TorrentStatus.PAUSED),
+    stoppedDL(TorrentStatus.STOPPED),
+    stalledDL(TorrentStatus.STALLED),
+    stalledUP(TorrentStatus.STALLED),
+    queuedDL(TorrentStatus.QUEUED),
+    queuedUP(TorrentStatus.QUEUED),
+    checkingDL(TorrentStatus.CHECKING),
+    checkingUP(TorrentStatus.CHECKING),
+    checkingResumeData(TorrentStatus.CHECKING),
+    allocating(TorrentStatus.ALLOCATING),
+    moving(TorrentStatus.MOVING),
+    error(TorrentStatus.ERROR),
+    missingFiles(TorrentStatus.ERROR),
+    unknown(TorrentStatus.UNKNOWN);
 
     companion object {
-        fun isStopped(stateString: String): Boolean =
-            TorrentStatus.fromQBittorrent(stateString).isStopped
-    }
+        private val byName = entries.associateBy { it.name.lowercase() }
 
+        internal fun fromNormalized(state: String): QBState? = byName[state]
+    }
 }
 
 /**
@@ -180,76 +120,4 @@ enum class TRState(val code: Int) {
             else -> byCode[state]
         }
     }
-}
-
-/**
- *
- * [query filter](https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)#get-torrent-list)
- *
- * [official WebUI filter state mapping](https://github.com/qbittorrent/qBittorrent/blob/0262faa915055fa25bf6e82ffc806db737d5b33e/src/webui/www/private/scripts/dynamicTable.js#L1586)
- *
- */
-enum class QBFilterState {
-    all,
-    active,
-    downloading,
-    seeding,
-    completed,
-
-    // stopped
-    paused,
-    inactive,
-
-    // running
-    resumed,
-    stalled,
-    stalled_uploading,
-    stalled_downloading,
-    errored;
-
-    fun toQBStates(): List<QBState> {
-        return when (this) {
-            all -> QBState.entries
-            active -> listOf(QBState.downloading, QBState.uploading)
-            downloading -> listOf(
-                QBState.downloading,
-                QBState.metaDL,
-                QBState.forcedMetaDL,
-                QBState.checkingDL,
-                QBState.forcedDL
-            )
-
-            seeding -> listOf(
-                QBState.uploading,
-                QBState.forcedUP,
-//                QBState.stalledUP,
-//                QBState.queuedUP
-            )
-
-            completed -> listOf(QBState.pausedUP, QBState.checkingUP)
-            paused -> listOf(
-                QBState.pausedDL,
-                QBState.pausedUP,
-                QBState.stoppedDL,
-                QBState.stoppedUP
-            )
-
-            stalled -> listOf(QBState.stalledDL, QBState.stalledUP)
-            errored -> listOf(QBState.error)
-            // todo
-            else -> listOf()
-        }
-    }
-}
-
-enum class FilterState {
-    all,
-    active,
-    downloading,
-    seeding,
-    completed,
-    paused,
-
-    stalled,
-    errored;
 }

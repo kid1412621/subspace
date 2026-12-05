@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import me.nanova.subspace.R
 import me.nanova.subspace.domain.model.AccountType
-import me.nanova.subspace.domain.model.QBState
 import me.nanova.subspace.domain.model.TorrentStatus
 
 fun AccountType.toMonoIcon(): Int = when (this) {
@@ -57,16 +56,4 @@ fun TorrentStatus.toColor(): Color = when (this) {
     TorrentStatus.CHECKING -> MaterialTheme.colorScheme.primary
     TorrentStatus.PAUSED, TorrentStatus.STOPPED, TorrentStatus.QUEUED,
     TorrentStatus.ALLOCATING, TorrentStatus.MOVING, TorrentStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-fun QBState.toIcon(): ImageVector = when (this) {
-    QBState.pausedUP, QBState.stoppedUP -> Icons.Filled.DownloadDone
-    QBState.pausedDL -> Icons.Filled.PauseCircleOutline
-    QBState.stoppedDL -> Icons.Filled.Stop
-    QBState.uploading, QBState.forcedUP -> Icons.Filled.Upload
-    QBState.downloading, QBState.forcedDL, QBState.metaDL, QBState.forcedMetaDL -> Icons.Filled.Downloading
-    QBState.stalledDL, QBState.stalledUP -> Icons.Filled.HourglassTop
-    QBState.queuedDL, QBState.queuedUP -> Icons.Filled.MoreTime
-    QBState.error -> Icons.Filled.ErrorOutline
-    else -> Icons.Filled.QuestionMark
 }

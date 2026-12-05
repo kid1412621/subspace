@@ -11,27 +11,32 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import me.nanova.subspace.data.api.QBApiFactory
 import me.nanova.subspace.data.api.QBApiService
 import me.nanova.subspace.data.api.QBAuthService
+import me.nanova.subspace.data.api.QBTorrentListQuery
+import me.nanova.subspace.data.api.QBTorrentProtocol
 import me.nanova.subspace.data.api.dto.toDomain
 import me.nanova.subspace.data.db.AppDatabase
 import me.nanova.subspace.data.db.TorrentDao
-import me.nanova.subspace.data.db.TorrentDao.Companion.buildQuery
 import me.nanova.subspace.data.db.entity.toDomain
 import me.nanova.subspace.domain.model.Account
 import me.nanova.subspace.domain.model.AddTorrentParams
 import me.nanova.subspace.domain.model.FilePriority
 import me.nanova.subspace.domain.model.QBCategories
 import me.nanova.subspace.domain.model.QBListParams
+import me.nanova.subspace.domain.model.QBServerVersion
 import me.nanova.subspace.domain.model.ServerTransferInfo
 import me.nanova.subspace.domain.model.Torrent
 import me.nanova.subspace.domain.model.TorrentFile
 import me.nanova.subspace.domain.model.TorrentPeer
 import me.nanova.subspace.domain.model.TorrentProperties
 import me.nanova.subspace.domain.model.TorrentTracker
+import me.nanova.subspace.domain.repo.AccountRepo
 import me.nanova.subspace.domain.repo.TorrentRepo
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -41,26 +46,30 @@ import okio.source
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
-import javax.inject.Provider
 
 class TorrentRepoImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: AppDatabase,
     private val torrentDao: TorrentDao,
-    private val apiService: Provider<QBApiService>,
+    private val apiFactory: QBApiFactory,
+    private val accountRepo: AccountRepo,
     private val authService: QBAuthService,
-    // NetworkStatusMonitor is no longer needed directly here,
-    // it's used in the ViewModel to control when torrents() is called.
-    // private val networkStatusMonitor: NetworkStatusMonitor
 ) : TorrentRepo {
 
     override suspend fun login(url: String, username: String, password: String): String {
         val res = authService.login(url, username, password)
+        res.body()?.close()
+        res.errorBody()?.close()
         if (!res.isSuccessful) {
-            if (res.code() == 403) {
+            if (res.code() == 401 || res.code() == 403) {
                 throw RuntimeException("Wrong username or password.")
             }
-            throw RuntimeException("Cannot connect to qBittorent service.")
+            if (res.code() == 404) {
+                throw IOException(
+                    "qBittorrent Web API not found at this URL. Check the URL and use qBittorrent ${QBServerVersion.MINIMUM} or later."
+                )
+            }
+            throw IOException("Cannot connect to qBittorrent service (HTTP ${res.code()}).")
         }
         val cookie = res.headers()["Set-Cookie"]
         if (cookie.isNullOrBlank()) {
@@ -70,17 +79,20 @@ class TorrentRepoImpl @Inject constructor(
     }
 
     override suspend fun appVersion(url: String, cookie: String) =
-        authService.appVersion(url, cookie).removePrefix("v")
+        authService.appVersion(url, cookie).trim().removePrefix("v")
 
-    override suspend fun apiVersion() = apiService.get().apiVersion()
+    private suspend fun activeApi(): QBApiService =
+        apiFactory.create(checkNotNull(accountRepo.currentAccount.first()) { "No account found" })
+
+    override suspend fun apiVersion() = activeApi().apiVersion()
 
     companion object {
         const val PAGE_SIZE = 20
     }
 
     @OptIn(ExperimentalPagingApi::class)
-    // Removed NetworkStatusMonitor parameter
     override fun torrents(account: Account, filter: QBListParams): Flow<PagingData<Torrent>> {
+        val listQuery = QBTorrentListQuery(filter)
         return Pager(
             config = PagingConfig(
                 pageSize = PAGE_SIZE,
@@ -89,13 +101,12 @@ class TorrentRepoImpl @Inject constructor(
             ),
             remoteMediator = TorrentRemoteMediator(
                 account.id,
-                filter,
+                listQuery,
                 database,
-                apiService.get(),
-                // NetworkStatusMonitor is no longer passed to the RemoteMediator
+                apiFactory.create(account),
             ),
             pagingSourceFactory = {
-                torrentDao.pagingSource(buildQuery(account.id, filter))
+                torrentDao.pagingSource(account.id, listQuery.cacheKey)
             }
         ).flow.map { pagingData ->
             pagingData.map { entity -> entity.toDomain(account.type) }
@@ -104,22 +115,29 @@ class TorrentRepoImpl @Inject constructor(
 
     override fun categories(): Flow<QBCategories> {
         return flow {
-            emit(apiService.get().categories() ?: emptyMap())
+            emit(activeApi().categories() ?: emptyMap())
         }
     }
 
     override fun tags(): Flow<List<String>> {
         return flow {
-            emit(apiService.get().tags())
+            emit(activeApi().tags())
         }
     }
 
     override suspend fun stop(torrents: List<String>) {
-        apiService.get().stop(torrents.joinToString("|"))
+        setRunning(torrents, running = false)
     }
 
     override suspend fun start(torrents: List<String>) {
-        apiService.get().start(torrents.joinToString("|"))
+        setRunning(torrents, running = true)
+    }
+
+    private suspend fun setRunning(torrents: List<String>, running: Boolean) {
+        val api = activeApi()
+        val protocol = QBTorrentProtocol.fromServerVersion(api.appVersion())
+        val action = if (running) protocol.startAction else protocol.stopAction
+        api.setRunningState(action, torrents.joinToString("|")).close()
     }
 
     override suspend fun addTorrent(params: AddTorrentParams) {
@@ -169,22 +187,22 @@ class TorrentRepoImpl @Inject constructor(
             addFormDataPart("sequentialDownload", params.sequentialDownload.toString())
             addFormDataPart("firstLastPiecePrio", params.firstLastPiecePriority.toString())
         }.build()
-        val response = apiService.get().addTorrent(body).use { it.string() }
+        val response = activeApi().addTorrent(body).use { it.string() }
         if (response.trim().startsWith("Fails", ignoreCase = true)) {
             throw IOException("Server rejected the torrent.")
         }
     }
 
     override suspend fun delete(torrents: List<String>, deleteFiles: Boolean) {
-        apiService.get().delete(torrents.joinToString("|"), deleteFiles)
+        activeApi().delete(torrents.joinToString("|"), deleteFiles)
     }
 
     override suspend fun recheck(torrents: List<String>) {
-        apiService.get().recheck(torrents.joinToString("|"))
+        activeApi().recheck(torrents.joinToString("|"))
     }
 
     override suspend fun getTorrentProperties(hash: String): TorrentProperties {
-        val service = apiService.get()
+        val service = activeApi()
         val properties = service.properties(hash).toDomain()
         val torrent = service.list(mapOf("hashes" to hash)).firstOrNull()
             ?: throw IOException("Torrent not found")
@@ -192,19 +210,19 @@ class TorrentRepoImpl @Inject constructor(
     }
 
     override suspend fun getTorrentFiles(hash: String): List<TorrentFile> {
-        return apiService.get().files(hash).mapIndexed { index, file -> file.toDomain(index) }
+        return activeApi().files(hash).mapIndexed { index, file -> file.toDomain(index) }
     }
 
     override suspend fun setFilePriority(hash: String, fileIds: List<Int>, priority: FilePriority) {
-        apiService.get().setFilePriority(hash, fileIds.joinToString("|"), priority.value)
+        activeApi().setFilePriority(hash, fileIds.joinToString("|"), priority.value)
     }
 
     override suspend fun getTorrentTrackers(hash: String): List<TorrentTracker> {
-        return apiService.get().trackers(hash).map { it.toDomain() }
+        return activeApi().trackers(hash).map { it.toDomain() }
     }
 
     override suspend fun getTorrentPeers(hash: String): List<TorrentPeer> {
-        val response = apiService.get().peers(hash)
+        val response = activeApi().peers(hash)
         return response.peers?.map { (key, dto) ->
             val fallbackIp = key.substringBeforeLast(":", key).removeSurrounding("[", "]")
             val fallbackPort = key.substringAfterLast(":", "").toIntOrNull() ?: 0
@@ -213,11 +231,11 @@ class TorrentRepoImpl @Inject constructor(
     }
 
     override suspend fun reannounce(torrents: List<String>) {
-        apiService.get().reannounce(torrents.joinToString("|"))
+        activeApi().reannounce(torrents.joinToString("|"))
     }
 
     override suspend fun getTransferInfo(): ServerTransferInfo {
-        val service = apiService.get()
+        val service = activeApi()
         val info = service.transferInfo()
         val altMode = try {
             service.speedLimitsMode() == 1
@@ -230,6 +248,6 @@ class TorrentRepoImpl @Inject constructor(
     }
 
     override suspend fun toggleSpeedLimitsMode() {
-        apiService.get().toggleSpeedLimitsMode()
+        activeApi().toggleSpeedLimitsMode()
     }
 }

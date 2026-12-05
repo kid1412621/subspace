@@ -1,21 +1,26 @@
 package me.nanova.subspace.ui.vm
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import me.nanova.subspace.R
 import me.nanova.subspace.domain.model.Account
 import me.nanova.subspace.domain.model.AccountType
 import me.nanova.subspace.domain.repo.AccountRepo
+import me.nanova.subspace.domain.repo.TransmissionServerCheck
 import me.nanova.subspace.domain.usecase.SaveAccountUseCase
 import javax.inject.Inject
 
 @HiltViewModel
 class AccountViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val accountRepo: AccountRepo,
     private val saveAccountUseCase: SaveAccountUseCase,
 ) : ViewModel() {
@@ -56,6 +61,12 @@ class AccountViewModel @Inject constructor(
                     .onFailure { ex ->
                         Log.e("[Account]", ex.message ?: "")
                         val message = when (ex) {
+                            is TransmissionServerCheck.UnsupportedVersion ->
+                                context.getString(R.string.transmission_server_unsupported)
+                            is TransmissionServerCheck.InvalidResponse ->
+                                context.getString(R.string.transmission_rpc_invalid_response)
+                            is SaveAccountUseCase.TransmissionManagementUnavailable ->
+                                context.getString(R.string.transmission_management_unavailable)
                             is UnsupportedOperationException, is IllegalStateException -> ex.message
                             else -> "Cannot connect to ${account.type} service due to: ${ex.message}"
                         }

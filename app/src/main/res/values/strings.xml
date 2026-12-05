@@ -1,4 +1,11 @@
 <resources>
     <string name="app_name">Subspace</string>
     <string name="action_settings">Settings</string>
+    <string name="torrent_more_options">More options</string>
+    <string name="torrent_details">Details</string>
+    <string name="torrent_recheck_hash">Recheck Hash</string>
+    <string name="torrent_delete">Delete</string>
+    <string name="transmission_server_unsupported">Subspace requires Transmission 4.1.0 or later with RPC API 6.0.0 or later.</string>
+    <string name="transmission_rpc_invalid_response">Could not verify the Transmission RPC endpoint. Check the server URL.</string>
+    <string name="transmission_management_unavailable">This server meets the version requirement. Saving Transmission accounts is still in development.</string>
 </resources>

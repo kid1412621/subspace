@@ -7,6 +7,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.nanova.subspace.domain.model.Account
 import me.nanova.subspace.domain.repo.QBSession
+import me.nanova.subspace.domain.repo.SessionLoginException
 import me.nanova.subspace.domain.repo.SessionStorage
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
@@ -66,19 +67,23 @@ class QBCookieInterceptor @Inject constructor(
     }
 
     private suspend fun refreshSession(account: Account): QBSession {
-        val response = authService.login(
-            "${account.url.trimEnd('/')}/api/v2/auth/login", account.user, account.pass
-        )
+        val response = try {
+            authService.login(
+                "${account.url.trimEnd('/')}/api/v2/auth/login", account.user, account.pass
+            )
+        } catch (e: IOException) {
+            throw SessionLoginException(e.message ?: "Could not reach the login endpoint.", e)
+        }
         response.body()?.close()
         response.errorBody()?.close()
         if (!response.isSuccessful) {
-            throw IOException(
-                if (response.code() == 403) "Wrong username or password."
+            throw SessionLoginException(
+                if (response.code() == 401 || response.code() == 403) "Wrong username or password."
                 else "Cannot connect to qBittorrent service (HTTP ${response.code()})."
             )
         }
         val cookie = response.headers()[HttpHeaders.SET_COOKIE]?.takeIf { it.isNotBlank() }
-            ?: throw IOException("Failed to retrieve session cookie from server.")
+            ?: throw SessionLoginException("Failed to retrieve session cookie from server.")
         return QBSession(cookie, System.currentTimeMillis()).also {
             sessionStorage.saveQBSession(account.id, it)
         }

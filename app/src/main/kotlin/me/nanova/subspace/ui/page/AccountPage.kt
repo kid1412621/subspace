@@ -263,6 +263,7 @@ private fun AccountForm(
                 ValidTextField(
                     label = "User",
                     value = account.user,
+                    required = account.type != AccountType.TRANSMISSION,
                     placeholder = "Server account username",
                     leadingIcon = { Icon(Icons.Filled.AccountCircle, contentDescription = null) },
                     onChanged = { onUpdateAccount(account.copy(user = it)) },
@@ -271,6 +272,7 @@ private fun AccountForm(
                 ValidTextField(
                     label = "Password",
                     value = account.pass,
+                    required = account.type != AccountType.TRANSMISSION,
                     onChanged = { onUpdateAccount(account.copy(pass = it)) },
                     placeholder = "Server account password",
                     leadingIcon = { Icon(Icons.Filled.Password, contentDescription = null) },

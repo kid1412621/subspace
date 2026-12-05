@@ -1,23 +1,76 @@
 ---
+x-qbittorrent-test: &qbittorrent-test
+  profiles: [test]
+  environment: &qbittorrent-test-env
+    PUID: "1000"
+    PGID: "1000"
+    TZ: Etc/UTC
+  healthcheck:
+    test: [CMD-SHELL, 'curl -fsS --max-time 3 -o /dev/null "http://127.0.0.1:$$WEBUI_PORT/"']
+    interval: 5s
+    timeout: 5s
+    retries: 12
+
 services:
-  qbittorrent:
-    image: lscr.io/linuxserver/qbittorrent:latest
-    container_name: qbittorrent
+  qbittorrent4:
+    <<: *qbittorrent-test
+    image: docker.io/linuxserver/qbittorrent:4.4.0
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Etc/UTC
-      - WEBUI_PORT=8080
-      - TORRENTING_PORT=6881
-    volumes:
-      - qbittorrent-config:/config
-      - qbittorrent-downloads:/downloads #optional
+      <<: *qbittorrent-test-env
+      WEBUI_PORT: "18080"
     ports:
-      - 8080:8080
-      - 6881:6881
-      - 6881:6881/udp
-    restart: unless-stopped
+      - "127.0.0.1:18080:18080"
+    volumes:
+      - qbittorrent4-test-config:/config
+      - qbittorrent4-test-downloads:/downloads
+
+  qbittorrent5:
+    <<: *qbittorrent-test
+    image: docker.io/linuxserver/qbittorrent:5.0.0
+    environment:
+      <<: *qbittorrent-test-env
+      WEBUI_PORT: "18081"
+    ports:
+      - "127.0.0.1:18081:18081"
+    volumes:
+      - qbittorrent5-test-config:/config
+      - qbittorrent5-test-downloads:/downloads
+
+  transmission:
+    profiles: [test]
+    image: docker.io/linuxserver/transmission:4.1.0
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Etc/UTC
+      USER: subspace
+      PASS: subspace-test
+    ports:
+      - "127.0.0.1:19091:9091"
+    volumes:
+      - transmission-test-config:/config
+      - transmission-test-downloads:/downloads
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          url=http://127.0.0.1:9091/transmission/rpc;
+          request='{"jsonrpc":"2.0","method":"session_get","params":{"fields":["rpc_version_semver"]},"id":1}';
+          session=$$(curl -sS --max-time 3 -u "$$USER:$$PASS" -H 'Content-Type: application/json'
+          -d "$$request" -D - -o /dev/null "$$url" |
+          awk 'tolower($$1) == "x-transmission-session-id:" { sub(/\r$$/, "", $$2); print $$2 }');
+          test -n "$$session" &&
+          curl -fsS --max-time 3 -u "$$USER:$$PASS" -H 'Content-Type: application/json'
+          -H "X-Transmission-Session-Id: $$session" -d "$$request" "$$url" |
+          grep -Eq '"rpc_version_semver"[[:space:]]*:[[:space:]]*"([6-9]|[1-9][0-9]+)\.'
+      interval: 5s
+      timeout: 8s
+      retries: 12
 
 volumes:
-  qbittorrent-config:
-  qbittorrent-downloads:
+  qbittorrent4-test-config:
+  qbittorrent4-test-downloads:
+  qbittorrent5-test-config:
+  qbittorrent5-test-downloads:
+  transmission-test-config:
+  transmission-test-downloads:

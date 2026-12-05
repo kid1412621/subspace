@@ -5,26 +5,26 @@ import androidx.paging.LoadType
 import androidx.paging.PagingState
 import androidx.paging.RemoteMediator
 import androidx.room3.withWriteTransaction
+import kotlinx.coroutines.CancellationException
 import me.nanova.subspace.data.api.QBApiService
+import me.nanova.subspace.data.api.QBTorrentListQuery
+import me.nanova.subspace.data.api.QBTorrentProtocol
 import me.nanova.subspace.data.api.dto.toEntity
 import me.nanova.subspace.data.db.AppDatabase
 import me.nanova.subspace.data.db.entity.RemoteKeys
 import me.nanova.subspace.data.db.entity.TorrentEntity
-import me.nanova.subspace.domain.model.QBListParams
-import java.io.IOException
 
 @OptIn(ExperimentalPagingApi::class)
-class TorrentRemoteMediator(
+internal class TorrentRemoteMediator(
     private val currentAccountId: Long,
-    private val query: QBListParams,
+    private val query: QBTorrentListQuery,
     private val database: AppDatabase,
     private val api: QBApiService,
-    // NetworkStatusMonitor is no longer needed here, check is done in ViewModel
-    // private val networkStatusMonitor: NetworkStatusMonitor
 ) : RemoteMediator<Int, TorrentEntity>() {
 
     private val torrentDao = database.torrentDao()
     private val remoteKeyDao = database.remoteKeyDao()
+    private var protocol: QBTorrentProtocol? = null
 
     override suspend fun initialize(): InitializeAction {
         return InitializeAction.LAUNCH_INITIAL_REFRESH
@@ -35,7 +35,7 @@ class TorrentRemoteMediator(
     ): RemoteKeys? {
         return state.anchorPosition?.let { position ->
             state.closestItemToPosition(position)?.id?.let { id ->
-                remoteKeyDao.remoteKeysItemId(id, currentAccountId)
+                remoteKeyDao.remoteKeysItemId(id, currentAccountId, query.cacheKey)
             }
         }
     }
@@ -44,84 +44,97 @@ class TorrentRemoteMediator(
         loadType: LoadType,
         state: PagingState<Int, TorrentEntity>
     ): MediatorResult {
-        val pageSize = state.config.pageSize
-        val loadKey = when (loadType) {
-            LoadType.REFRESH -> null
-            LoadType.PREPEND -> {
-                val firstItem = state.firstItemOrNull()
-                val remoteKeys =
-                    firstItem?.let { remoteKeyDao.remoteKeysItemId(it.id, currentAccountId) }
-                remoteKeys?.prevOffset
-                    ?: return MediatorResult.Success(endOfPaginationReached = true)
-            }
-
-            LoadType.APPEND -> {
-                val lastItem = state.lastItemOrNull()
-                val remoteKeys =
-                    lastItem?.let { remoteKeyDao.remoteKeysItemId(it.id, currentAccountId) }
-                remoteKeys?.nextOffset
-                    ?: return MediatorResult.Success(endOfPaginationReached = true)
-            }
+        if (loadType == LoadType.PREPEND) {
+            // The cache always starts at the beginning of the server list.
+            return MediatorResult.Success(endOfPaginationReached = true)
         }
 
         try {
-            val offset: Int
-            val limit: Int
-            if (loadType == LoadType.REFRESH) {
-                val remoteKeys = getRemoteKeyClosestToCurrentPosition(state)
-                val anchorPageOffset = remoteKeys?.prevOffset?.plus(pageSize)
-                    ?: remoteKeys?.nextOffset?.minus(pageSize)?.coerceAtLeast(0)
-                    ?: 0
-                offset = 0
-                limit = anchorPageOffset + pageSize
+            val refresh = loadType == LoadType.REFRESH
+            val pageSize = state.config.pageSize
+            val anchor = if (refresh) null else state.lastItemOrNull()
+            val anchorKey = anchor?.let {
+                remoteKeyDao.remoteKeysItemId(it.id, currentAccountId, query.cacheKey)
+            }
+            val offset = if (refresh) 0 else anchorKey?.nextOffset
+                ?: return MediatorResult.Success(endOfPaginationReached = true)
+
+            val currentProtocol = protocol.takeUnless { refresh && query.usesStoppedFilter }
+                ?: QBTorrentProtocol.fromServerVersion(api.appVersion())
+            val filter = query.filterName(currentProtocol)
+            val limit = if (refresh) {
+                val position = getRemoteKeyClosestToCurrentPosition(state)?.listPosition ?: 0
+                (position / pageSize + 1) * pageSize
             } else {
-                offset = loadKey ?: 0
-                limit = pageSize
+                pageSize
             }
 
-            // Prepare query parameters based on filter and pagination
-            val params = query.toMap().toMutableMap().apply {
-                put("limit", limit.toString())
-                put("offset", offset.toString())
+            // Include the previous row so a wrapped or shifted offset cannot be appended as-is.
+            val response = if (refresh) {
+                api.list(query.requestParams(filter, offset = 0, limit = limit + 1))
+            } else {
+                api.list(query.requestParams(filter, offset - 1, limit + 2))
             }
-
-            // Fetch data from the network
-            val torrents = api.list(params)
-
-            val endOfPaginationReached = torrents.size < limit
+            val rebase = when {
+                refresh -> false
+                response.size <= 1 || response.first().hash != anchor?.hash -> true
+                offset == 1 -> false
+                else -> {
+                    // A wrapped page can still start with the anchor if preceding rows vanished.
+                    val head = api.list(query.requestParams(filter, offset = 0, limit = 1)).firstOrNull()
+                    head == null || head.hash == response.first().hash
+                }
+            }
+            val replaceCache = refresh || rebase
+            val pageOffset = if (replaceCache) 0 else offset
+            val pageLimit = if (rebase) offset + pageSize else limit
+            val page = when {
+                rebase -> api.list(query.requestParams(filter, offset = 0, limit = pageLimit + 1))
+                refresh -> response
+                else -> response.drop(1)
+            }
+            val torrents = page.take(pageLimit).map { it.toEntity(currentAccountId) }
+            val endOfPaginationReached = page.size <= pageLimit
             val now = System.currentTimeMillis()
 
-            database.withWriteTransaction {
-                if (loadType == LoadType.REFRESH) {
-                    // Clear existing data and remote keys on refresh
+            val saved = database.withWriteTransaction {
+                if (anchorKey != null &&
+                    remoteKeyDao.remoteKeysItemId(anchorKey.torrentId, currentAccountId, query.cacheKey) != anchorKey
+                ) {
+                    // Another refresh replaced the cache while the append was in flight.
+                    return@withWriteTransaction false
+                }
+                if (replaceCache) {
                     remoteKeyDao.clearRemoteKeys(currentAccountId)
                     torrentDao.clearAll(currentAccountId)
                 }
 
+                val lastPage = torrents.lastIndex / pageSize
                 val keys = torrents.mapIndexed { index, torrent ->
-                    val itemPageOffset = offset + (index / pageSize) * pageSize
-                    val isLastLoadedPage =
-                        (index / pageSize + 1) * pageSize >= limit ||
-                                (index / pageSize + 1) * pageSize >= torrents.size
+                    val pageIndex = index / pageSize
+                    val itemPageOffset = pageOffset + pageIndex * pageSize
                     val prevOffset = if (itemPageOffset == 0) null else itemPageOffset - pageSize
                     val nextOffset =
-                        if (endOfPaginationReached && isLastLoadedPage) null else itemPageOffset + pageSize
+                        if (endOfPaginationReached && pageIndex == lastPage) null else itemPageOffset + pageSize
                     RemoteKeys(
                         torrentId = torrent.id,
                         prevOffset = prevOffset,
                         nextOffset = nextOffset,
                         accountId = currentAccountId,
-                        lastUpdated = now
+                        lastUpdated = now,
+                        listKey = query.cacheKey,
+                        listPosition = pageOffset + index,
                     )
                 }
                 remoteKeyDao.insertAll(keys)
-                torrentDao.insertAll(torrents.map { it.toEntity(currentAccountId) })
+                torrentDao.insertAll(torrents)
+                true
             }
 
-            return MediatorResult.Success(endOfPaginationReached = endOfPaginationReached)
-
-        } catch (exception: IOException) {
-            return MediatorResult.Error(exception)
+            if (saved) protocol = currentProtocol
+            return MediatorResult.Success(endOfPaginationReached = !saved || endOfPaginationReached)
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
             return MediatorResult.Error(exception)
         }

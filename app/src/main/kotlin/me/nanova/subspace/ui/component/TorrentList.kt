@@ -48,6 +48,7 @@ import androidx.paging.compose.itemKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import me.nanova.subspace.domain.repo.SessionLoginException
 import me.nanova.subspace.ui.theme.MdSpacing
 import me.nanova.subspace.ui.vm.HomeViewModel
 import kotlin.time.Duration.Companion.milliseconds
@@ -136,8 +137,13 @@ fun TorrentList(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             launch {
                 viewModel.manualRefreshTrigger.collect {
+                    val refreshError = list.loadState.mediator?.refresh as? LoadState.Error
                     list.refresh()
-                    viewModel.refreshServerTransferInfo()
+                    if (refreshError?.error !is SessionLoginException &&
+                        lastRefreshError !is SessionLoginException
+                    ) {
+                        viewModel.refreshServerTransferInfo()
+                    }
                 }
             }
             launch {
@@ -147,7 +153,9 @@ fun TorrentList(
                         delay(interval.milliseconds)
                         val refreshState =
                             list.loadState.mediator?.refresh ?: list.loadState.refresh
-                        if (refreshState !is LoadState.Loading) {
+                        if (refreshState !is LoadState.Loading &&
+                            (refreshState as? LoadState.Error)?.error !is SessionLoginException
+                        ) {
                             list.refresh()
                             viewModel.refreshServerTransferInfo()
                         }
@@ -170,7 +178,8 @@ fun TorrentList(
 
     // Trigger a refresh immediately when network connectivity is restored
     LaunchedEffect(isOnline) {
-        if (isOnline && (mediatorRefresh is LoadState.Error || lastRefreshError != null)) {
+        val refreshError = (mediatorRefresh as? LoadState.Error)?.error ?: lastRefreshError
+        if (isOnline && refreshError != null && refreshError !is SessionLoginException) {
             viewModel.triggerManualRefresh()
         } else if (!isOnline) {
             isManualRefreshing = false
@@ -214,7 +223,9 @@ fun TorrentList(
             PullToRefreshDefaults.LoadingIndicator(
                 state = pullToRefreshState,
                 isRefreshing = isManualRefreshing,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = contentPadding.calculateTopPadding()),
             )
         },
     ) {
